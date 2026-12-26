@@ -12,6 +12,7 @@ public extension Stitcher {
     /// - A file that `components` of the first file names stands there once, and every other reference to it becomes a reference to that component.
     /// - A schema without a name there gets one from its file name when it cannot do without: when a discriminator names it, or when it contains itself. It is added at the end
     ///   of `components.schemas`.
+    /// - So does a schema that is used in more than one place, unless the name is taken: then it is copied into each, and ``Joining/Document/copied`` says so.
     /// - Every other file is copied to the place that names it.
     /// - A reference that begins with `#` means the file it stands in, whichever file that is.
     /// - Defaults, enumerations and extensions (`x-`) are data and stay as they are. So do examples, except that a `$ref` alone in its place, to a file that is there, is

@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Stitcher.join(_:within:)` joins a specification of several files and keeps
   the names: a file that `components` names stands there once, and every other
-  reference to it points there. It also reads the files a discriminator names,
+  reference to it points there. A schema without a name that is used in several
+  places gets one from its file name; `copied` lists those whose name was taken.
+  It also reads the files a discriminator names,
   schemas that contain themselves, and `#` references inside a second file. It
   returns the list of files it read, reads only inside one folder, and never
   fetches an address. `stitch` is unchanged.

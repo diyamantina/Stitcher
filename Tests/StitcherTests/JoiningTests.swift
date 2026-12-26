@@ -101,6 +101,19 @@ struct JoiningTests {
         }
     }
 
+    @Test("a file that is not there is called that, also when the folder is reached through a link")
+    func missingBehindALink() throws {
+        try Self.withFiles(["real/api/openapi.yaml": Self.schema("{$ref: ./types/no.yaml}")]) { root in
+            let link = root.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("real"))
+            for folder in [link.appendingPathComponent("api"), root.appendingPathComponent("real/api")] {
+                #expect(throws: Refusal.notReadable(file: "types/no.yaml", place: "openapi.yaml#/components/schemas/A")) {
+                    try Stitcher.join(folder.appendingPathComponent("openapi.yaml"), within: folder)
+                }
+            }
+        }
+    }
+
     @Test("an address is refused, whatever its scheme", arguments: ["https://example.com/a.yaml", "HTTP://example.com/a.yaml#/A", "file:///etc/hosts", "//example.com/a.yaml"])
     func address(reference: String) {
         #expect(throws: Refusal.address(reference: reference, place: "openapi.yaml#/components/schemas/A")) {
@@ -157,17 +170,121 @@ struct JoiningTests {
         }
     }
 
-    @Test("files that name files twice over do not grow without end")
+    @Test("examples that name files twice over do not grow without end; schemas that do so get names and stay small")
     func growth() throws {
-        var files = ["openapi.yaml": Self.schema("{allOf: [{$ref: ./f0.yaml}]}")]
-        for index in 0 ..< 40 {
-            files["f\(index).yaml"] = "allOf: [{$ref: ./f\(index + 1).yaml}, {$ref: ./f\(index + 1).yaml}]\n"
+        func files(_ first: String, _ each: (String) -> String) -> [String: String] {
+            var files = ["openapi.yaml": Self.schema(first), "f40.yaml": "type: string\n"]
+            for index in 0 ..< 40 {
+                files["f\(index).yaml"] = each("[{$ref: ./f\(index + 1).yaml}, {$ref: ./f\(index + 1).yaml}]") + "\n"
+            }
+            return files
         }
-        files["f40.yaml"] = "type: string\n"
-        try Self.withFiles(files) { root in
+        try Self.withFiles(files("{example: {$ref: ./f0.yaml}}") { $0 }) { root in
             var pass = Stitcher.Joining.Pass(folder: root, mostValues: 10000)
             #expect(throws: Refusal.tooLarge(values: 10000)) { try pass.join(root.appendingPathComponent("openapi.yaml")) }
         }
+        try Self.withFiles(files("{allOf: [{$ref: ./f0.yaml}]}") { "allOf: \($0)" }) { root in
+            var pass = Stitcher.Joining.Pass(folder: root, mostValues: 10000)
+            let document = try pass.join(root.appendingPathComponent("openapi.yaml"))
+            guard case let .mapping(schemas)? = try Self.value(document, "components", "schemas") else { return #expect(Bool(false), "no schemas") }
+            // A and f1 to f40; f0 is used once
+            #expect(schemas.pairs.count == 41)
+        }
+    }
+
+    // MARK: A schema used in more than one place
+
+    @Test("an unnamed schema that is used once is copied; from the second use on it stands once, and so does what it holds")
+    func shared() throws {
+        let files = [
+            "openapi.yaml": Self.schema("{properties: {p: {$ref: ./price-tag.yaml}, q: {$ref: ./price-tag.yaml}, r: {$ref: ./once.yaml}}}"),
+            "price-tag.yaml": "properties: {unit: {$ref: ./unit.yaml}}\n",
+            "unit.yaml": "type: string\n",
+            "once.yaml": "type: integer\n",
+        ]
+        let expected = """
+        A:
+          properties:
+            p: {$ref: '#/components/schemas/PriceTag'}
+            q: {$ref: '#/components/schemas/PriceTag'}
+            r: {type: integer}
+        PriceTag: {properties: {unit: {type: string}}}
+        """
+        let document = try Self.joined(files)
+        #expect(try Self.value(document, "components", "schemas") == PureYAML.parse(expected), "\(document.text)")
+        #expect(document.copied.isEmpty)
+        #expect(document.files == ["openapi.yaml", "price-tag.yaml", "unit.yaml", "once.yaml"])
+    }
+
+    @Test("what a shared schema holds gets a name of its own only when it is used elsewhere too")
+    func sharedInside() throws {
+        let document = try Self.joined([
+            "openapi.yaml": Self.schema("{properties: {p: {$ref: ./b.yaml}, q: {$ref: ./b.yaml}, r: {$ref: ./c.yaml}}}"),
+            "b.yaml": "properties: {c: {$ref: ./c.yaml}}\n",
+            "c.yaml": "type: string\n",
+        ])
+        let expected = """
+        A: {properties: {p: {$ref: '#/components/schemas/B'}, q: {$ref: '#/components/schemas/B'}, r: {$ref: '#/components/schemas/C'}}}
+        B: {properties: {c: {$ref: '#/components/schemas/C'}}}
+        C: {type: string}
+        """
+        #expect(try Self.sorted(document) == PureYAML.parse(expected), "\(document.text)")
+    }
+
+    @Test("a shared schema whose name is taken, also in other letters, is copied as before, and the answer says which and why", arguments: ["B", "b", "b_"])
+    func sharedNameTaken(name: String) throws {
+        let document = try Self.joined([
+            "openapi.yaml": Self.schema("{properties: {p: {$ref: ./x/b.yaml}, q: {$ref: ./x/b.yaml}}}\n    \(name): {type: integer}"),
+            "x/b.yaml": "type: string\n",
+        ])
+        #expect(try Self.value(document, "components", "schemas", "A") == PureYAML.parse("properties: {p: {type: string}, q: {type: string}}"))
+        #expect(document.copied == [.init(place: "x/b.yaml", name: "B", taken: "openapi.yaml#/components/schemas/\(name)")])
+        #expect(document.copied.first?
+            .description == "x/b.yaml is used in several places and was copied into each: its name would be B, and openapi.yaml#/components/schemas/\(name) has that name.")
+    }
+
+    @Test("a name that a discriminator needs goes before the name of a shared schema, whichever comes first")
+    func neededNameGoesFirst() throws {
+        let document = try Self.joined([
+            "openapi.yaml": Self.schema("""
+
+                  properties: {p: {$ref: ./x/b.yaml}, q: {$ref: ./x/b.yaml}}
+                  discriminator: {propertyName: k, mapping: {y: ./y/b.yaml}}
+            """),
+            "x/b.yaml": "type: string\n",
+            "y/b.yaml": "type: object\n",
+        ])
+        #expect(try Self.value(document, "components", "schemas", "B") == PureYAML.parse("type: object\n"))
+        #expect(try Self.value(document, "components", "schemas", "A", "properties") == PureYAML.parse("{p: {type: string}, q: {type: string}}"))
+        #expect(document.copied == [.init(place: "x/b.yaml", name: "B", taken: "y/b.yaml")])
+    }
+
+    @Test("a file that only refers to another one gets no name: what it leads to does")
+    func sharedThroughAnother() throws {
+        let document = try Self.joined([
+            "openapi.yaml": Self.schema("{properties: {p: {$ref: ./way.yaml}, q: {$ref: ./way.yaml}}}"),
+            "way.yaml": "$ref: ./end.yaml\n",
+            "end.yaml": "type: string\n",
+        ])
+        let expected = "{A: {properties: {p: {$ref: '#/components/schemas/End'}, q: {$ref: '#/components/schemas/End'}}}, End: {type: string}}"
+        #expect(try Self.value(document, "components", "schemas") == PureYAML.parse(expected), "\(document.text)")
+    }
+
+    @Test("only a schema gets a name: an answer, a parameter or an example used twice is copied")
+    func onlySchemas() throws {
+        let answers = "{responses: {'200': {$ref: ./r.yaml}}}"
+        let document = try Self.joined([
+            "openapi.yaml": Self.head() + "paths: {/a: {get: \(answers)}, /b: {get: \(answers)}}\n",
+            "r.yaml": "description: d\n",
+        ])
+        #expect(try Self.value(document, "components") == nil)
+        #expect(document.copied.isEmpty)
+    }
+
+    /// The schemas in the order of their names, for a test that does not judge in which order they were added.
+    static func sorted(_ document: Stitcher.Joining.Document) throws -> PureYAML.Model.Value? {
+        guard case let .mapping(schemas)? = try value(document, "components", "schemas") else { return nil }
+        return .mapping(PureYAML.Model.Mapping(schemas.pairs.sorted { ($0.keyNode.stringValue ?? "") < ($1.keyNode.stringValue ?? "") }))
     }
 
     // MARK: The meaning
@@ -190,19 +307,20 @@ struct JoiningTests {
                   type: object
                   properties:
                     example: {$ref: ./b.yaml}
-                    default: {$ref: ./b.yaml}
+                    default: {$ref: ./c.yaml}
                     $ref: {type: integer}
                   enum: [{$ref: ./no.yaml}]
                   x-note: {$ref: ./no.yaml}
             """),
             "b.yaml": "type: string\n",
+            "c.yaml": "type: string\n",
         ])
         for name in ["example", "default"] {
             #expect(try Self.value(document, "components", "schemas", "A", "properties", name, "type") == .string("string"))
         }
         #expect(try Self.value(document, "components", "schemas", "A", "properties", "$ref", "type") == .string("integer"))
         #expect(try Self.value(document, "components", "schemas", "A", "x-note", "$ref") == .string("./no.yaml"))
-        #expect(document.files == ["openapi.yaml", "b.yaml"])
+        #expect(document.files == ["openapi.yaml", "b.yaml", "c.yaml"])
     }
 
     @Test("an example kept in a file is copied to its place; a $ref in an example that names no file is data; one that leads outside is refused, and so is a circle")
@@ -227,13 +345,14 @@ struct JoiningTests {
         #expect(throws: Refusal.circle(reference: "./c.yaml", place: "c.yaml#/0")) { try a("{$ref: ./c.yaml}") }
     }
 
-    @Test("keys beside a reference:version 3.0 ignores them, 3.1 keeps them, and where both say something both hold")
+    @Test("keys beside a reference: version 3.0 ignores them, 3.1 keeps them, and where both say something both hold")
     func siblings() throws {
-        func a(_ version: String) throws -> PureYAML.Model.Value? {
+        func a(_ version: String, _ second: String = "./c.yaml") throws -> PureYAML.Model.Value? {
             try Self.value(
                 Self.joined([
-                    "openapi.yaml": Self.schema("{properties: {p: {minLength: 2, $ref: ./b.yaml}, q: {type: number, $ref: ./b.yaml}}}", version: version),
+                    "openapi.yaml": Self.schema("{properties: {p: {minLength: 2, $ref: ./b.yaml}, q: {type: number, $ref: \(second)}}}", version: version),
                     "b.yaml": "type: string\n",
+                    "c.yaml": "type: string\n",
                 ]),
                 "components", "schemas", "A", "properties"
             )
@@ -241,6 +360,10 @@ struct JoiningTests {
         #expect(try a("3.0.3") == PureYAML.parse("p: {type: string}\nq: {type: string}\n"))
         #expect(try a("3.1.0") == PureYAML.parse("p: {type: string, minLength: 2}\nq: {allOf: [{type: string}, {type: number}]}\n"))
         #expect(try a("3.1") == a("3.1.0"), "a version without quotes is a number")
+        // the same beside a reference that stays one
+        let name = "$ref: '#/components/schemas/B'"
+        #expect(try a("3.0.3", "./b.yaml") == PureYAML.parse("p: {\(name)}\nq: {\(name)}\n"))
+        #expect(try a("3.1.0", "./b.yaml") == PureYAML.parse("p: {minLength: 2, \(name)}\nq: {type: number, \(name)}\n"))
     }
 
     @Test("a schema that contains itself without a name anywhere gets one, also when the specification has no components")

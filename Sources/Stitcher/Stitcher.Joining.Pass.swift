@@ -17,6 +17,8 @@ extension Stitcher.Joining {
             let kind: String
             let name: String
             let target: Target
+            /// Whether it has its name only because it is used in several places. It could be copied instead, so it gives the name up to a schema that cannot.
+            var isOnlyShared = false
 
             var reference: String {
                 Target(file: "", pointer: ["components", kind, name]).fragment
@@ -34,6 +36,11 @@ extension Stitcher.Joining {
         /// The reference that stands for a place: the table.
         private var names: [Target: String] = [:]
         private var count = 0
+        /// Whether the table changed in this round: what was written before the change is then not right, and another round follows.
+        private var isChanged = false
+        /// The schemas copied in this round, and those copied once more because their name is taken.
+        private var seen: Set<Target> = []
+        private var copied: [Document.Copied] = []
 
         init(folder: URL, mostValues: Int = 5_000_000) {
             self.mostValues = mostValues
@@ -49,14 +56,17 @@ extension Stitcher.Joining {
             keepsSiblings = !version.hasPrefix("3.0")
             try declare(mapping["components"])
             var joined: Value
-            var known: Int
+            // It ends: a round that changes the table names a place that had no name, or takes a name from a shared schema for one that needs it. The second can happen once for
+            // each name, and there are no more places than the files have.
             repeat {
-                known = added.count
+                isChanged = false
                 count = 0
+                seen = []
+                copied = []
                 joined = try document(mapping)
-            } while added.count > known
+            } while isChanged
             let text = PureYAML.dump(joined, options: PureYAML.Emitting.Options(scalarStyle: .plainWhenSafe))
-            return Document(text: text, files: files.read)
+            return Document(text: text, files: files.read, copied: copied)
         }
     }
 }
@@ -145,18 +155,54 @@ extension Stitcher.Joining.Pass {
         return (value, at)
     }
 
-    /// Gives a schema a name from its file, or from the last word of its place in the file.
-    private mutating func add(_ target: Target) throws -> String {
+    /// The name a schema gets from its file, or from the last word of its place in the file.
+    private static func name(for target: Target) -> String {
         let last = target.pointer.last ?? URL(fileURLWithPath: target.file).deletingPathExtension().lastPathComponent
         let words = last.split { !($0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_")) }
         let name = words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-        let component = Component(kind: "schemas", name: name.isEmpty ? "Schema" : name, target: target)
-        if let other = (components + added).first(where: { $0.kind == "schemas" && $0.name == component.name }) {
+        return name.isEmpty ? "Schema" : name
+    }
+
+    /// Gives a name to a schema that cannot do without one.
+    private mutating func add(_ target: Target) throws -> String {
+        let component = Component(kind: "schemas", name: Self.name(for: target), target: target)
+        if let other = (components + added).first(where: { $0.kind == "schemas" && $0.name == component.name && !$0.isOnlyShared }) {
             throw Refusal.sameName(name: component.name, first: other.target.description, second: target.description)
         }
+        for other in added where other.isOnlyShared && Self.isSame(other.name, component.name) {
+            names[other.target] = nil
+        }
+        added.removeAll { $0.isOnlyShared && Self.isSame($0.name, component.name) }
+        return enter(component)
+    }
+
+    /// Gives a name to a schema that is used in several places, or `nil` when the name is taken: then it is copied.
+    private mutating func share(_ target: Target) -> String? {
+        let component = Component(kind: "schemas", name: Self.name(for: target), target: target, isOnlyShared: true)
+        guard let other = (components + added).first(where: { $0.kind == "schemas" && Self.isSame($0.name, component.name) }) else {
+            return enter(component)
+        }
+        let place = target.description
+        if !copied.contains(where: { $0.place == place }) {
+            let taken = components.contains { $0.reference == other.reference } ? Target(file: root, pointer: ["components", other.kind, other.name]) : other.target
+            copied.append(Stitcher.Joining.Document.Copied(place: place, name: component.name, taken: taken.description))
+        }
+        return nil
+    }
+
+    private mutating func enter(_ component: Component) -> String {
         added.append(component)
-        names[target] = component.reference
+        names[component.target] = component.reference
+        isChanged = true
         return component.reference
+    }
+
+    /// Whether a program that makes code from the names could give both one name: `loan-type` and `LoanType`.
+    private static func isSame(_ first: String, _ second: String) -> Bool {
+        func bare(_ name: String) -> String {
+            name.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        return first == second || bare(first) == bare(second)
     }
 }
 
@@ -165,6 +211,7 @@ extension Stitcher.Joining.Pass {
 extension Stitcher.Joining.Pass {
     private mutating func document(_ mapping: Mapping) throws -> Value {
         let place = Target(file: root)
+        let before = added
         var pairs: [Pair] = []
         for pair in mapping.pairs where pair.keyNode.stringValue != "components" {
             let key = pair.keyNode.stringValue ?? ""
@@ -172,14 +219,15 @@ extension Stitcher.Joining.Pass {
         }
         // The components are written after the rest and stand where they stood, so that what the rest added is among them.
         let index = mapping.pairs.firstIndex { $0.keyNode.stringValue == "components" } ?? pairs.count
-        let list = try componentList(mapping["components"])
+        // Only those with a name since before this round: a schema named in this round was copied in it already, and what it holds would be counted twice.
+        let list = try componentList(mapping["components"], and: before)
         if mapping["components"] != nil || !added.isEmpty {
             pairs.insert(Pair(keyNode: .string("components"), value: list), at: index)
         }
         return .mapping(Mapping(pairs))
     }
 
-    private mutating func componentList(_ value: Value?) throws -> Value {
+    private mutating func componentList(_ value: Value?, and added: [Component]) throws -> Value {
         var kinds: [Pair] = []
         if let value {
             let (mapping, place) = try entries(value, at: Target(file: root, pointer: ["components"]))
@@ -302,6 +350,11 @@ extension Stitcher.Joining.Pass {
             return try pointer(add(target), siblings, as: position)
         }
         let (value, found) = try contents(of: target, for: reference, place: place.description)
+        // A file that is itself only a reference is the way to a schema and no schema: what it leads to is counted.
+        let isWay = value.reference.map { !keepsSiblings || $0.1.isEmpty } ?? false
+        if position == .schema, !isWay, !seen.insert(target).inserted, let name = share(target) {
+            return pointer(name, siblings, as: position)
+        }
         let copy = try written(value, at: found, as: position, inside: copies + [(target, position)], placing: component)
         return beside(copy, siblings, as: position)
     }

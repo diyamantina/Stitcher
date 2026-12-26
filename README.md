@@ -127,8 +127,11 @@ reads only files inside `folder`, which is the folder of the first file when you
 leave it out. Links are followed before that is judged. What it refuses, it
 refuses with the file and the place (`Stitcher.Joining.Refusal`).
 
-A schema without a name gets one from its file name when a discriminator names it
-or when it contains itself. Every other unnamed file is copied, as `stitch` does.
+A schema without a name gets one from its file name when a discriminator names it,
+when it contains itself, or when it is used in more than one place. If that last
+kind would get a name that is taken, it is copied into each place instead, and
+`document.copied` says which one and why. Every other unnamed file is copied, as
+`stitch` does.
 
 ## Error Handling
 
