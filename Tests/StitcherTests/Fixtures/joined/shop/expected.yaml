@@ -1,0 +1,100 @@
+openapi: 3.0.3
+info:
+  title: Tea Shop
+  version: 1.0.0
+paths:
+  /teas:
+    get:
+      operationId: listTeas
+      responses:
+        '200':
+          description: All teas.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Tea'
+        default:
+          $ref: '#/components/responses/Failed'
+  /teas/{id}:
+    get:
+      operationId: getTea
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: One tea.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tea'
+        default:
+          $ref: '#/components/responses/Failed'
+components:
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Failed:
+      description: It did not work.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Tea:
+      type: object
+      required: [name, packing]
+      properties:
+        name:
+          type: string
+          example:
+            $ref: ./this-is-only-an-example.yaml
+        origin:
+          type: string
+          enum: [Assam, Darjeeling]
+        problem:
+          $ref: '#/components/schemas/Problem'
+        packing:
+          oneOf:
+            - $ref: '#/components/schemas/Tin'
+            - $ref: '#/components/schemas/PaperBag'
+          discriminator:
+            propertyName: kind
+            mapping:
+              tin: '#/components/schemas/Tin'
+              bag: '#/components/schemas/PaperBag'
+              same: Tea
+      definitions:
+        Origin:
+          type: string
+          enum: [Assam, Darjeeling]
+    Problem:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+        causes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Problem'
+    Tin:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+    PaperBag:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+        holds:
+          $ref: '#/components/schemas/Tin'

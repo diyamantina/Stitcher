@@ -17,6 +17,7 @@ Stitcher is the resolver layer behind tools like [OpenAPIDoctor](https://github.
 - Handles nested references across multiple folders (`../core/schemas/`)
 - Supports JSON pointer syntax (`#/components/schemas/User`)
 - Detects circular references
+- Joins files under their names, each once, for making code (`join`)
 - Caches resolved files for performance
 - Works on macOS, iOS, and Linux
 
@@ -102,6 +103,32 @@ paths:
 ```
 
 Stitcher will resolve all `$ref` references and produce a single YAML document with all schemas and paths inlined.
+
+## Keeping the names
+
+`stitch` copies a file into every place that names it. For reading or checking a
+document that is enough. For making code from it, it is not: a schema that forty
+operations share would become forty types.
+
+`join` puts each file that has a name into `components` once, and lets every
+other reference point there:
+
+```swift
+let folder = URL(fileURLWithPath: "/path/to/specifications")
+let first = folder.appendingPathComponent("shop/openapi.yaml")
+
+let document = try Stitcher.join(first, within: folder)
+print(document.text)   // the joined YAML
+print(document.files)  // the files it read, relative to the folder
+```
+
+It differs from `stitch` in what it may read. It never fetches an address, and it
+reads only files inside `folder`, which is the folder of the first file when you
+leave it out. Links are followed before that is judged. What it refuses, it
+refuses with the file and the place (`Stitcher.Joining.Refusal`).
+
+A schema without a name gets one from its file name when a discriminator names it
+or when it contains itself. Every other unnamed file is copied, as `stitch` does.
 
 ## Error Handling
 

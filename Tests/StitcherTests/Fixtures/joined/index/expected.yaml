@@ -1,0 +1,44 @@
+openapi: 3.1.0
+info:
+  title: Orchard
+  version: 1.0.0
+paths:
+  /tree:
+    get:
+      operationId: getTree
+      responses:
+        '200':
+          description: A tree.
+          content:
+            application/json:
+              schema:
+                description: The oldest one.
+                $ref: '#/components/schemas/Tree'
+        '404':
+          description: None.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reason'
+components:
+  schemas:
+    Tree:
+      type: object
+      properties:
+        branches:
+          type: array
+          items:
+            $ref: '#/components/schemas/Branch'
+    OldTree:
+      $ref: '#/components/schemas/Tree'
+    Reason:
+      type: string
+    Branch:
+      type: object
+      properties:
+        tree:
+          $ref: '#/components/schemas/Tree'
+        branches:
+          type: array
+          items:
+            $ref: '#/components/schemas/Branch'

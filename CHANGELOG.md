@@ -5,6 +5,17 @@ All notable changes to Stitcher are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `Stitcher.join(_:within:)` joins a specification of several files and keeps
+  the names: a file that `components` names stands there once, and every other
+  reference to it points there. It also reads the files a discriminator names,
+  schemas that contain themselves, and `#` references inside a second file. It
+  returns the list of files it read, reads only inside one folder, and never
+  fetches an address. `stitch` is unchanged.
+
 ## [2.0.1] - 2026-06-23
 
 ### Changed

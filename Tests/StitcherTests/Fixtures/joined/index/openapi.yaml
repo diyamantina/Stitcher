@@ -1,0 +1,25 @@
+openapi: 3.1.0
+info:
+  title: Orchard
+  version: 1.0.0
+paths:
+  /tree:
+    get:
+      operationId: getTree
+      responses:
+        '200':
+          description: A tree.
+          content:
+            application/json:
+              schema:
+                description: The oldest one.
+                $ref: ./schemas/tree.yaml
+        '404':
+          description: None.
+          content:
+            application/json:
+              schema:
+                $ref: ./schemas/index.yaml#/Reason
+components:
+  schemas:
+    $ref: ./schemas/index.yaml

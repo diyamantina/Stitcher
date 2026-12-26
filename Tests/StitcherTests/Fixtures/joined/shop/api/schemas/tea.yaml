@@ -1,0 +1,26 @@
+type: object
+required: [name, packing]
+properties:
+  name:
+    type: string
+    example:
+      $ref: ./this-is-only-an-example.yaml
+  origin:
+    $ref: '#/definitions/Origin'
+  problem:
+    description: An older problem with this tea.
+    $ref: ../../shared/problem.yaml
+  packing:
+    oneOf:
+      - $ref: ./tin.yaml
+      - $ref: ./paper-bag.yaml
+    discriminator:
+      propertyName: kind
+      mapping:
+        tin: ./tin.yaml
+        bag: ./paper-bag.yaml
+        same: Tea
+definitions:
+  Origin:
+    type: string
+    enum: [Assam, Darjeeling]

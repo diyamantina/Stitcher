@@ -1,0 +1,37 @@
+openapi: 3.0.3
+info:
+  title: Tea Shop
+  version: 1.0.0
+paths:
+  /teas:
+    $ref: ./paths/teas.yaml
+  /teas/{id}:
+    get:
+      operationId: getTea
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: One tea.
+          content:
+            application/json:
+              schema:
+                $ref: ./schemas/tea.yaml
+        default:
+          $ref: '#/components/responses/Failed'
+components:
+  parameters:
+    id:
+      $ref: ../shared/parameters.yaml#/id
+  responses:
+    Failed:
+      description: It did not work.
+      content:
+        application/json:
+          schema:
+            $ref: ../shared/problem.yaml
+  schemas:
+    Tea:
+      $ref: ./schemas/tea.yaml
+    Problem:
+      $ref: ../shared/problem.yaml

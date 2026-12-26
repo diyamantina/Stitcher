@@ -1,0 +1,6 @@
+type: object
+properties:
+  branches:
+    type: array
+    items:
+      $ref: ./branch.yaml

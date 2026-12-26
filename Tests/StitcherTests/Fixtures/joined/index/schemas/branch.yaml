@@ -1,0 +1,8 @@
+type: object
+properties:
+  tree:
+    $ref: ./tree.yaml
+  branches:
+    type: array
+    items:
+      $ref: '#'

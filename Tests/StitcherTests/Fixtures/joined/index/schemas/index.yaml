@@ -1,0 +1,6 @@
+Tree:
+  $ref: ./tree.yaml
+OldTree:
+  $ref: ./tree.yaml
+Reason:
+  type: string

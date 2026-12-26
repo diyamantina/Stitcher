@@ -1,0 +1,13 @@
+get:
+  operationId: listTeas
+  responses:
+    '200':
+      description: All teas.
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: ../schemas/tea.yaml
+    default:
+      $ref: ../openapi.yaml#/components/responses/Failed
